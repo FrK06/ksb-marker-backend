@@ -1,6 +1,6 @@
 import os, json, tempfile, subprocess
 from pathlib import Path
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from fastapi import Depends, FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Any, List, Literal, Optional
@@ -9,6 +9,8 @@ from google.genai import types
 import pdfplumber
 from docx import Document as DocxDocument
 
+from auth import ALLOWED_ORIGINS, CurrentUser, get_current_user
+
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 if not GEMINI_API_KEY:
     raise ValueError("Environment variable 'GEMINI_API_KEY' is not set")
@@ -16,7 +18,13 @@ if not GEMINI_API_KEY:
 client_genai = genai.Client(api_key=GEMINI_API_KEY)
 
 app = FastAPI()
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# CORS is restricted to the approved frontend origins (see auth.py).
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 
 class FeedbackRequest(BaseModel):
     results: dict
@@ -515,7 +523,8 @@ async def get_modules():
 @app.post("/assess")
 async def assess(
     file: UploadFile = File(...),
-    module: str = Form(...)
+    module: str = Form(...),
+    current_user: Optional[CurrentUser] = Depends(get_current_user),
 ):
     if module not in MODULES:
         raise HTTPException(status_code=400, detail=f"Unknown module: {module}")
@@ -613,7 +622,10 @@ async def assess(
 # ─── Feedback endpoint ───────────────────────────────────────────────────────
 
 @app.post("/feedback")
-async def generate_feedback(req: FeedbackRequest):
+async def generate_feedback(
+    req: FeedbackRequest,
+    current_user: Optional[CurrentUser] = Depends(get_current_user),
+):
     results = req.results
     feedback_type = req.feedback_type
     learner_name = req.learner_name
